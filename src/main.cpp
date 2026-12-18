@@ -1255,6 +1255,10 @@ public:
         return c == Codec::Aac ? "AAC" : c == Codec::Mp3 ? "MP3" : "";
     }
 
+    const char* mime() override {
+        return active == Codec::Aac ? "audio/aac" : "audio/mpeg";
+    }
+
     // Takes effect at the next begin().
     void setHint(Codec c) { hint = c; }
     Codec activeCodec() const { return active; }
