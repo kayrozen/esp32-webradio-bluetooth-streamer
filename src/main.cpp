@@ -35,6 +35,7 @@
 #include <WiFi.h>
 #include <esp_heap_caps.h>
 #include <esp_wifi.h>
+#include <mbedtls/platform.h>
 
 #include "AudioTools.h"
 #include "AudioTools/Communication/HTTP/ICYStream.h"
@@ -2078,6 +2079,13 @@ void appFactoryReset() {
     appScheduleRestart(1500);
 }
 
+// TLS allocates from internal RAM only by default, and a handshake then fails
+// next to WiFi + BT (HLS over HTTPS). Use PSRAM, internal RAM as a fallback.
+static void* tlsCalloc(size_t n, size_t size) {
+    return heap_caps_calloc_prefer(n, size, 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT,
+                                   MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+}
+
 // =============================================================================
 //  Arduino entry points
 // =============================================================================
@@ -2088,6 +2096,7 @@ void setup() {
     // for internal RAM and keep what this frees — without it the TCP stack
     // starves and web requests stall for seconds (and the audio with them).
     heap_caps_malloc_extmem_enable(256);
+    mbedtls_platform_set_calloc_free(tlsCalloc, heap_caps_free);
 
     Serial.begin(115200);
     delay(300);
