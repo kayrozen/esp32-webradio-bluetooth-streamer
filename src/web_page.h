@@ -115,7 +115,7 @@ table.kv td{padding:2px 14px 2px 0;vertical-align:top;overflow-wrap:anywhere}
 
 <section id="secStations">
  <h2>Stations <span class="msg" id="msgStations"></span></h2>
- <div class="hint">MP3 or AAC / HE-AAC streams over http:// or https:// (direct stream URLs, not .m3u / .pls playlists). The number is what the announcement plays; the speaker's ⏭ / ⏮ buttons step through the list.</div>
+ <div class="hint">MP3 or AAC / HE-AAC streams over http:// or https:// (direct stream URLs or HLS .m3u8 with .aac / .mp3 segments, not .m3u / .pls playlists). The number is what the announcement plays; the speaker's ⏭ / ⏮ buttons step through the list.</div>
  <div id="stList"></div>
  <div class="actions"><button id="btnAddSt">+ Add station</button></div>
  <div class="grid">

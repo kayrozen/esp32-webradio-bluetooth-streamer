@@ -1,7 +1,7 @@
 # ESP32-WROVER Webradio → Bluetooth Speaker
 
 A PlatformIO project that streams an MP3 or AAC webradio channel over
-Wi-Fi/HTTP and retransmits the decoded audio to a Bluetooth speaker (A2DP
+Wi-Fi (HTTP, HTTPS or HLS) and retransmits the decoded audio to a Bluetooth speaker (A2DP
 source).
 
 ## Hardware
@@ -64,9 +64,12 @@ pio device monitor
 - Codec: taken from the stream's `Content-Type` (`audio/mpeg` → MP3,
   `audio/aac`, `audio/aacp`, … → AAC); without a usable one, the first bytes
   are checked for AAC (ADTS) frames, otherwise MP3 is assumed. AAC must be
-  ADTS (what Icecast/Shoutcast send); MP4/M4A containers and HLS (`.m3u8`)
-  are not supported. Streams that aren't 44.1 kHz stereo (e.g. 48 kHz AAC,
+  ADTS (what Icecast/Shoutcast send); MP4/M4A containers are not supported. Streams that aren't 44.1 kHz stereo (e.g. 48 kHz AAC,
   mono) are converted for the speaker; the panel shows codec and rate.
+- HLS (`.m3u8`): only raw `.aac` (ADTS) or `.mp3` segments. MPEG-TS, fMP4,
+  byte ranges and encryption are not supported. From a master playlist the
+  highest variant up to 64 kbit/s is played (else the lowest); there is no
+  switching between variants or to backup servers. HLS has no ICY titles.
 - The web stream is only open while a speaker is connected.
 - If the HTTP stream stalls for >8 s, the next station is tried automatically.
 - If every station fails, the radio reconnects WiFi and tries once more; if

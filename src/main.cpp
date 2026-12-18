@@ -7,8 +7,9 @@
 //    configures WiFi, the Bluetooth speaker, the station list and the
 //    station announcement, and remote-controls playback.
 //  * Opens an HTTP(S) MP3 or AAC/HE-AAC stream (ICY titles shown in the
-//    panel), decodes it (Helix), converts it to 44.1 kHz stereo and pushes
-//    the PCM to a Bluetooth A2DP sink (speaker).
+//    panel) or a packed-audio HLS stream, decodes it (Helix), converts it
+//    to 44.1 kHz stereo and pushes the PCM to a Bluetooth A2DP sink
+//    (speaker).
 //  * Bluetooth runs forever without restarts:
 //      - the ESP32 stays connectable, so a speaker that powers on and
 //        reconnects to its last device (us) is simply accepted
@@ -45,6 +46,7 @@
 #include "esp_gap_bt_api.h"
 
 #include "app.h"
+#include "hls.h"
 #include "indicator.h"
 #include "settings.h"
 #include "web_ui.h"
@@ -1348,7 +1350,8 @@ SpeakerOutput*      speakerOut    = nullptr;
 ICYStream*          urlStream     = nullptr;
 StreamDecoder*      streamDecoder = nullptr;
 EncodedAudioStream* decodedStream = nullptr;   // decode -> speaker
-StreamCopy*         copier        = nullptr;   // URL -> decoder
+StreamCopy*         copier        = nullptr;   // URL or HLS -> decoder
+HlsStream*          hlsStream     = nullptr;
 
 // =============================================================================
 //  State
@@ -1404,6 +1407,7 @@ static void createAudioPipeline() {
     speakerOut    = new SpeakerOutput();
     urlStream     = new ICYStream();   // WiFi is managed by connectWiFi()
     streamDecoder = new StreamDecoder();
+    hlsStream     = new HlsStream();
     decodedStream = new EncodedAudioStream(speakerOut, streamDecoder);
     copier        = new StreamCopy(*decodedStream, *urlStream);
     urlStream->setMetadataCallback(onMetadata);
@@ -1414,6 +1418,7 @@ static void closeStream() {
         return;
     }
     urlStream->end();
+    hlsStream->end();
     streamIsOpen = false;
     openUrl = "";
     nowTitle = "";
@@ -1707,12 +1712,32 @@ static bool openStream(bool announce) {
             announceName(settings.indicator, currentEndpoint);
         }
 
+        bool opened = false;
+        bool isHls = HlsStream::isHlsUrl(st.url);
+        auto codec = StreamDecoder::Codec::Unknown;
         // begin(url, accept) — prefer MP3 where a server offers both.
-        if (urlStream->begin(st.url.c_str(), "audio/mpeg, audio/aacp;q=0.9, audio/aac;q=0.9, */*;q=0.5")) {
+        if (!isHls && urlStream->begin(st.url.c_str(), "audio/mpeg, audio/aacp;q=0.9, audio/aac;q=0.9, */*;q=0.5")) {
             const char* contentType = urlStream->getReplyHeader(CONTENT_TYPE);
-            const auto codec = StreamDecoder::codecFromContentType(contentType);
-            Serial.printf("[HTTP] Stream open (%s%s).\n", contentType ? contentType : "no Content-Type",
-                          codec == StreamDecoder::Codec::Unknown ? " — will detect the codec" : "");
+            String type(contentType ? contentType : "");
+            type.toLowerCase();
+            if (type.indexOf("mpegurl") >= 0) {     // an HLS URL without .m3u8
+                urlStream->end();
+                isHls = true;
+            } else {
+                opened = true;
+                codec = StreamDecoder::codecFromContentType(contentType);
+                Serial.printf("[HTTP] Stream open (%s%s).\n", contentType ? contentType : "no Content-Type",
+                              codec == StreamDecoder::Codec::Unknown ? " — will detect the codec" : "");
+            }
+        }
+        if (isHls && hlsStream->begin(st.url)) {
+            opened = true;
+            codec = hlsStream->isAac() ? StreamDecoder::Codec::Aac : StreamDecoder::Codec::Mp3;
+            Serial.println("[HLS] Stream open.");
+        }
+        if (opened) {
+            copier->begin(*decodedStream, isHls ? static_cast<Stream&>(*hlsStream)
+                                                : static_cast<Stream&>(*urlStream));
             streamDecoder->setHint(codec);
             streamIsOpen = true;
             openUrl = st.url;
@@ -1733,6 +1758,7 @@ static bool openStream(bool announce) {
         }
         Serial.println("[HTTP] Failed — trying next station.");
         urlStream->end();
+        hlsStream->end();
         currentEndpoint = (currentEndpoint + 1) % stationCount();
         server.handleClient();          // keep the panel responsive
         delay(500);
