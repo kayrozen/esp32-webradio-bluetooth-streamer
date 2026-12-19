@@ -1,6 +1,7 @@
 // =============================================================================
 //  The web panel (single page, no external resources — works offline in the
-//  setup access point). Served from flash.
+//  setup access point). Served from flash. Only the station search needs the
+//  internet: the browser queries radio-browser.info itself.
 // =============================================================================
 #pragma once
 
@@ -64,6 +65,9 @@ button:disabled{opacity:.45;cursor:default}
 .blk span{overflow-wrap:anywhere}
 .blk button{padding:4px 10px;font-size:.85em;flex:none}
 .blk .b{display:flex;gap:6px;flex:none}
+.logo{width:36px;height:36px;flex:none;border-radius:6px;background:var(--line);display:flex;align-items:center;justify-content:center;overflow:hidden}
+.logo img{width:100%;height:100%;object-fit:contain;background:#fff}
+#rbList>div>span:nth-child(2){flex:1;min-width:0}
 .okc{color:var(--ok)}
 .hint{font-size:.85em;color:var(--dim);margin-top:6px}
 table.kv{border-collapse:collapse;font-size:.9em}
@@ -118,6 +122,9 @@ table.kv td{padding:2px 14px 2px 0;vertical-align:top;overflow-wrap:anywhere}
  <div class="hint">MP3 or AAC / HE-AAC streams over http:// or https:// (direct stream URLs or HLS .m3u8 with .aac / .mp3 segments, not .m3u / .pls playlists). The number is what the announcement plays; the speaker's ⏭ / ⏮ buttons step through the list.</div>
  <div id="stList"></div>
  <div class="actions"><button id="btnAddSt">+ Add station</button></div>
+ <label>Search stations on radio-browser.info <span class="msg" id="msgSearch"></span></label>
+ <div class="actions" style="margin-top:0"><input id="rbName" type="search" maxlength="64" placeholder="Station name" style="flex:1 1 180px;width:auto"><input id="rbCountry" maxlength="2" placeholder="Country (CA)" title="Two-letter country code, optional" autocapitalize="characters" style="width:9em"><button id="btnSearch">Search</button></div>
+ <div class="blk" id="rbList"></div>
  <div class="grid">
   <div><label>On power-up play</label><select id="startMode"><option value="last">Last played station</option><option value="fixed">A fixed station…</option></select></div>
   <div id="startWrap"><label>Fixed station</label><select id="startStation"></select></div>
@@ -298,6 +305,55 @@ function renderStations(){
 function startModeChanged(){$('startWrap').classList.toggle('hide',$('startMode').value!=='fixed')}
 $('startMode').onchange=startModeChanged;
 $('btnAddSt').onclick=()=>{collectStations();stations.push({label:'',url:''});renderStations();$('stList').lastChild.querySelector('.l').focus()};
+/* ---------- station search (radio-browser.info, queried by the browser) ---------- */
+const RB_HOSTS=['all.api.radio-browser.info','de1.api.radio-browser.info'];
+let rbSeq=0;
+async function rbFetch(query){
+ for(const h of RB_HOSTS){
+  try{const r=await fetch('https://'+h+'/json/stations/search?'+query,{signal:AbortSignal.timeout?AbortSignal.timeout(10000):undefined});if(r.ok)return await r.json()}catch(e){}
+ }
+ throw new Error('radio-browser.info is unreachable — this device needs internet access');
+}
+// The radio stores names as at most 48 bytes of UTF-8.
+function clipName(s){let out='',n=0;for(const c of s.trim()){n+=new TextEncoder().encode(c).length;if(n>48)break;out+=c}return out}
+// What the radio can play: direct MP3 / AAC streams and HLS, no .m3u / .pls.
+function rbPlayable(x){const u=x.url_resolved||'';return /^https?:\/\//i.test(u)&&u.length<=256&&/^(MP3|AAC|AAC\+)$/i.test(x.codec)&&!/\.(m3u|pls)(\?|$)/i.test(u)}
+// The station's picture, or a radio symbol if it has none or it won't load.
+function rbLogo(url){
+ const box=el('span',{className:'logo',textContent:'📻'});
+ if(/^https?:\/\//i.test(url||'')){
+  const img=el('img',{alt:'',referrerPolicy:'no-referrer'});
+  img.onload=()=>box.replaceChildren(img);
+  img.src=url;
+ }
+ return box;
+}
+function rbAdd(x){
+ collectStations();
+ if(stations.some(s=>s.url===x.url_resolved))return flash('msgSearch','Already in your list',true);
+ stations=stations.filter(s=>s.label.trim()||s.url.trim());
+ if(stations.length>=40)return flash('msgSearch','The list is full (40 stations)',true);
+ stations.push({label:clipName(x.name)||'Station',url:x.url_resolved});renderStations();
+ flash('msgSearch','Added as #'+stations.length+' — press “Save stations”');
+}
+async function rbSearch(){
+ const name=$('rbName').value.trim(),cc=$('rbCountry').value.trim().toUpperCase(),seq=++rbSeq;
+ if(!name&&!cc)return flash('msgSearch','Type a name or a country code',true);
+ const note=t=>$('rbList').replaceChildren(el('div',{className:'dim small',textContent:t}));
+ note('Searching…');
+ const q=new URLSearchParams({name,hidebroken:'true',order:'clickcount',reverse:'true',limit:'60'});
+ if(cc)q.set('countrycode',cc);
+ let found;try{found=await rbFetch(q)}catch(e){if(seq===rbSeq)note(e.message);return}
+ if(seq!==rbSeq)return;
+ const seen=new Set(),list=found.filter(x=>rbPlayable(x)&&!seen.has(x.url_resolved)&&seen.add(x.url_resolved)).slice(0,20);
+ if(!list.length)return note('No playable station found');
+ $('rbList').replaceChildren(...list.map(x=>{
+  const info=[x.countrycode,x.codec,x.bitrate?x.bitrate+' kbit/s':'',x.hls?'HLS (may not play)':''].filter(Boolean).join(' · ');
+  return el('div',{},rbLogo(x.favicon),el('span',{},el('div',{textContent:x.name,style:'border:0;padding:0'}),el('span',{className:'dim small',textContent:info})),el('button',{textContent:'Add',onclick:()=>rbAdd(x)}));
+ }));
+}
+$('btnSearch').onclick=rbSearch;
+for(const id of ['rbName','rbCountry'])$(id).onkeydown=e=>{if(e.key==='Enter')rbSearch()};
 $('btnResetSt').onclick=()=>{stations=cfg.stations.list.map(x=>({...x}));renderStations()};
 $('btnSaveSt').onclick=()=>run('msgStations',async()=>{collectStations();
  await api('/api/stations',{list:stations,resumeLast:$('startMode').value==='last',startStation:+$('startStation').value});

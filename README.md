@@ -25,7 +25,7 @@ the same in both modes:
 | Section | What you can set |
 |---|---|
 | Player | current station + ICY title, prev/next, mute, volume, jump to any station |
-| Stations | up to 40 MP3 or AAC/HE-AAC streams (http/https): add, rename, reorder, delete; start with the last-played or a fixed station |
+| Stations | up to 40 MP3 or AAC/HE-AAC streams (http/https): add (by URL, or by searching [radio-browser.info](https://www.radio-browser.info/) by name and country — your browser needs internet access), rename, reorder, delete; start with the last-played or a fixed station |
 | Announcement | how the station number is played before the music: beeps, long & short (long = 5), Morse digits, chime, rising scale, a spoken number (English voice, optionally "Station twelve"), or the spoken station name (online text-to-speech, any language); pitch, lengths, pause, level, waveform; preview on the speaker before saving |
 | Bluetooth | saved speakers (up to 8): *Use*, *Delete*, volume mode per speaker; *Pair a new speaker* (scan and pick, 90 s), auto-pair on/off, minimum signal, the name the speaker shows, a blocklist of speakers never to pair with (by address or name; recently seen speakers can be blocked with one click) |
 | WiFi | scan, network + password, hostname (mDNS); saving restarts |
