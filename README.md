@@ -4,6 +4,9 @@ A PlatformIO project that streams an MP3 or AAC webradio channel over
 Wi-Fi (HTTP, HTTPS or HLS) and retransmits the decoded audio to a Bluetooth speaker (A2DP
 source).
 
+This is a fork; see [CHANGES.md](CHANGES.md) for what differs from the original
+project.
+
 ## Hardware
 - **ESP32-WROVER** module (must have PSRAM — 8 MB variant recommended)
 - Any A2DP-capable Bluetooth speaker/headphones
@@ -57,6 +60,9 @@ and unmute (the stream keeps running).
 pio run -t upload
 pio device monitor
 ```
+
+The first build is slow: it rebuilds the Arduino libraries (see
+[CHANGES.md](CHANGES.md#build-changes)).
 
 ## Behaviour notes
 - Uses `huge_app.csv` partition (~3 MB) — BT-Classic + Wi-Fi + MP3/AAC
