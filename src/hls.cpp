@@ -4,6 +4,7 @@
 #include <NetworkClientSecure.h>
 #include <atomic>
 #include <esp_heap_caps.h>
+#include <freertos/idf_additions.h>
 
 #include "hls_parse.h"
 
@@ -265,7 +266,7 @@ void downloadTask(void* arg) {
         (*handle)->failed = true;
     }
     delete handle;
-    vTaskDelete(nullptr);
+    vTaskDeleteWithCaps(nullptr);
 }
 
 }  // namespace
@@ -286,8 +287,11 @@ bool HlsStream::begin(const String& url) {
         return false;
     }
     auto* handle = new std::shared_ptr<HlsSession>(s);
-    if (xTaskCreatePinnedToCore(downloadTask, "hls", TASK_STACK_BYTES, handle, 1, nullptr,
-                                ARDUINO_RUNNING_CORE) != pdPASS) {
+    // Stack in PSRAM: internal RAM is scarce (the AAC work buffer holds 29 KB).
+    // The task must therefore never write to flash.
+    if (xTaskCreatePinnedToCoreWithCaps(downloadTask, "hls", TASK_STACK_BYTES, handle, 1, nullptr,
+                                        ARDUINO_RUNNING_CORE,
+                                        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
         Serial.println("[HLS] Could not start the download task.");
         delete handle;
         return false;

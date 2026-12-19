@@ -1237,6 +1237,38 @@ private:
     }
 };
 
+// The AAC decoder's working buffer (29 KB, used for every sample) in internal
+// RAM. libhelix asks for PSRAM, which is too slow for HE-AAC at 128 kbit/s:
+// decoding then takes ~94% of real time and the audio drops out. Reserved once
+// at boot and kept, because later no free block is this large.
+// Hooked in with -Wl,--wrap (platformio.ini).
+static constexpr size_t AAC_WORK_BYTES = 29 * 1024;
+static void* aacWork = nullptr;
+static bool  aacWorkInUse = false;
+
+extern "C" {
+void* __real_helix_malloc(int size);
+void  __real_helix_free(void* ptr);
+
+void* __wrap_helix_malloc(int size) {
+    // Only the AAC buffer is that big; the small ones stay where they were.
+    if (size > 20 * 1024 && size_t(size) <= AAC_WORK_BYTES && aacWork != nullptr && !aacWorkInUse) {
+        aacWorkInUse = true;
+        memset(aacWork, 0, size);
+        return aacWork;
+    }
+    return __real_helix_malloc(size);
+}
+
+void __wrap_helix_free(void* ptr) {
+    if (ptr != nullptr && ptr == aacWork) {
+        aacWorkInUse = false;
+        return;
+    }
+    __real_helix_free(ptr);
+}
+}
+
 // Picks the Helix MP3 or AAC decoder for each station: from the HTTP
 // Content-Type when it names one, otherwise by looking at the first bytes
 // (ADTS frame headers = AAC, anything else is treated as MP3).
@@ -2097,6 +2129,7 @@ void setup() {
     // starves and web requests stall for seconds (and the audio with them).
     heap_caps_malloc_extmem_enable(256);
     mbedtls_platform_set_calloc_free(tlsCalloc, heap_caps_free);
+    aacWork = heap_caps_malloc(AAC_WORK_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
 
     Serial.begin(115200);
     delay(300);
