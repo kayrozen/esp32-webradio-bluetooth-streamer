@@ -73,6 +73,11 @@ button:disabled{opacity:.45;cursor:default}
 table.kv{border-collapse:collapse;font-size:.9em}
 table.kv td{padding:2px 14px 2px 0;vertical-align:top;overflow-wrap:anywhere}
 .hide{display:none!important}
+/* own dialog: confirm()/alert() show nothing in the iOS "join network" window */
+#dlg{position:fixed;top:0;right:0;bottom:0;left:0;z-index:10;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(0,0,0,.55)}
+#dlg>div{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;width:100%;max-width:420px;max-height:100%;overflow:auto}
+#dlgText{white-space:pre-wrap;overflow-wrap:anywhere}
+#dlg .actions{justify-content:flex-end}
 /* touch screens: finger-sized targets */
 @media(pointer:coarse){
  button{min-height:44px}
@@ -203,6 +208,7 @@ table.kv td{padding:2px 14px 2px 0;vertical-align:top;overflow-wrap:anywhere}
  <div class="actions"><button class="pri" id="btnSaveSys">Save password</button><button id="btnRestart">Restart</button><button class="danger" id="btnFactory">Factory reset</button></div>
 </section>
 </main>
+<div id="dlg" class="hide" role="dialog" aria-modal="true" aria-labelledby="dlgText"><div><div id="dlgText"></div><div class="actions"><button id="dlgNo">Cancel</button><button class="pri" id="dlgYes">OK</button></div></div></div>
 <script>
 const $=id=>document.getElementById(id);
 const MODES={
@@ -224,7 +230,20 @@ async function api(path,body){
  if(!j||typeof j!=='object')throw new Error('Radio sent an empty or broken reply (busy?) — try again');return j;
 }
 function flash(id,text,bad){const e=$(id);e.textContent=text;e.style.color=bad?'var(--bad)':'var(--ok)';clearTimeout(e._t);e._t=setTimeout(()=>{e.textContent=''},bad?8000:3500)}
-async function run(msg,fn,okText){try{await fn();if(msg)flash(msg,okText||'Saved ✓')}catch(e){if(msg)flash(msg,e.message,true);else alert(e.message)}}
+let dlgDone=null;
+function dialog(text,isConfirm){
+ if(dlgDone)dlgDone(false);
+ $('dlgText').textContent=text;
+ $('dlgNo').classList.toggle('hide',!isConfirm);
+ $('dlg').classList.remove('hide');
+ $('dlgYes').focus();
+ return new Promise(res=>{dlgDone=ok=>{dlgDone=null;$('dlg').classList.add('hide');res(ok)}});
+}
+const ask=text=>dialog(text,true),tell=text=>dialog(text,false);
+$('dlgYes').onclick=()=>dlgDone&&dlgDone(true);
+$('dlgNo').onclick=()=>dlgDone&&dlgDone(false);
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&dlgDone)dlgDone(false)});
+async function run(msg,fn,okText){try{await fn();if(msg)flash(msg,okText||'Saved ✓')}catch(e){if(msg)flash(msg,e.message,true);else tell(e.message)}}
 function el(tag,props,...kids){const e=document.createElement(tag);Object.assign(e,props||{});for(const k of kids)e.append(k);return e}
 function chip(id,text,cls){const c=$(id);c.textContent=text;c.className='chip '+(cls||'')}
 const setupMode=()=>st&&st.mode==='setup';
@@ -379,7 +398,7 @@ $('btnTestInd').onclick=()=>run('msgInd',()=>api('/api/indicator/test',readInd()
 
 /* ---------- bluetooth ---------- */
 $('btnSaveBt').onclick=()=>run('msgBt',()=>api('/api/bt',{autoPair:$('btAuto').checked,minRssi:+$('btRssi').value,localName:$('btName').value}));
-$('btnPair').onclick=()=>{if((st&&st.bt.pairing>0)||confirm('Scan for speakers in pairing mode?\n\nThe current speaker is disconnected during the scan but stays saved. If you don\'t pair a new one, the radio goes back to it.'))run('msgBt',()=>api('/api/bt/pair',{}).then(poll),'Scanning…')};
+$('btnPair').onclick=async()=>{if((st&&st.bt.pairing>0)||await ask('Scan for speakers in pairing mode?\n\nThe current speaker is disconnected during the scan but stays saved. If you don\'t pair a new one, the radio goes back to it.'))run('msgBt',()=>api('/api/bt/pair',{}).then(poll),'Scanning…')};
 $('btnPairStop').onclick=()=>run('msgBt',()=>api('/api/bt/pair/cancel',{}).then(poll),'Scan stopped');
 let pairTarget='';
 function renderScan(b){
@@ -413,7 +432,7 @@ function renderSaved(b){
   el('span',{className:'b'},
    volModeSelect(x,b),
    el('button',{textContent:'Use',disabled:x.active||!b.running,onclick:()=>run('msgBt',()=>api('/api/bt/use',{address:x.address}).then(poll),'Switching to '+nm(x)+'…')}),
-   el('button',{className:'danger',textContent:'Delete',disabled:!b.running,onclick:()=>{if(confirm('Delete the pairing with '+nm(x)+' ('+x.address+')?'+(x.active?'\n\nIt is the speaker in use — the radio disconnects from it.':'')+'\n\nTo use it again, pair it anew.'))run('msgBt',()=>api('/api/bt/delete',{address:x.address}).then(poll),'Deleted')}})))
+   el('button',{className:'danger',textContent:'Delete',disabled:!b.running,onclick:async()=>{if(await ask('Delete the pairing with '+nm(x)+' ('+x.address+')?'+(x.active?'\n\nIt is the speaker in use — the radio disconnects from it.':'')+'\n\nTo use it again, pair it anew.'))run('msgBt',()=>api('/api/bt/delete',{address:x.address}).then(poll),'Deleted')}})))
  ):[el('span',{className:'dim small',textContent:'None yet — pair a speaker.'})]));
 }
 function renderBlocked(){
@@ -435,7 +454,7 @@ function blockEntry(e){
 }
 $('btnBlkAdd').onclick=()=>{blockEntry($('blkNew').value);$('blkNew').value=''};
 $('blkNew').onkeydown=e=>{if(e.key==='Enter')$('btnBlkAdd').click()};
-$('btnBlockCur').onclick=()=>{const b=st.bt;if(b.address&&confirm('Block '+(b.speaker||b.address)+'? It is forgotten and will never be connected again (until unblocked).'))blockEntry(b.address)};
+$('btnBlockCur').onclick=async()=>{const b=st.bt;if(b.address&&await ask('Block '+(b.speaker||b.address)+'? It is forgotten and will never be connected again (until unblocked).'))blockEntry(b.address)};
 
 /* ---------- wifi ---------- */
 function wifiPassHint(){const same=cfg&&$('wifiSsid').value===cfg.wifi.ssid&&cfg.wifi.hasPass;$('wifiPassHint').textContent=same?'Leave the password empty to keep the saved one.':'Leave empty for an open network.';}
@@ -448,20 +467,20 @@ async function scan(start){
   $('nets').replaceChildren(...(r.networks.length?r.networks.map(n=>el('button',{onclick:()=>{$('wifiSsid').value=n.ssid;wifiPassHint();$('wifiPass').focus()}},n.ssid,el('span',{textContent:n.rssi+' dBm'+(n.open?' · open':'')}))):[el('span',{className:'dim small',textContent:'No networks found.'})]));
  }catch(e){flash('msgWifi',e.message,true)}
 }
-$('btnScan').onclick=()=>{if(!setupMode()&&!confirm('Scanning interrupts WiFi for a few seconds — the music may stutter briefly. Scan now?'))return;scan(true)};
-$('btnSaveWifi').onclick=()=>{
+$('btnScan').onclick=async()=>{if(!setupMode()&&!await ask('Scanning interrupts WiFi for a few seconds — the music may stutter briefly. Scan now?'))return;scan(true)};
+$('btnSaveWifi').onclick=async()=>{
  const body={ssid:$('wifiSsid').value.trim(),hostname:$('wifiHost').value.trim()};
  const same=cfg&&body.ssid===cfg.wifi.ssid&&cfg.wifi.hasPass;
  if($('wifiPass').value||!same)body.pass=$('wifiPass').value;
- if(!confirm('Save and restart the radio? It will join “'+body.ssid+'”. If that fails, the setup access point opens again.'))return;
+ if(!await ask('Save and restart the radio? It will join “'+body.ssid+'”. If that fails, the setup access point opens again.'))return;
  run('msgWifi',()=>api('/api/wifi',body),'Saved — restarting…');
 };
 
 /* ---------- system ---------- */
 $('btnSaveSys').onclick=()=>run('msgSys',async()=>{await api('/api/system',{panelPass:$('panelPass').value});await loadConfig()});
-$('btnRestart').onclick=()=>{if(confirm('Restart the radio?'))run('msgSys',()=>api('/api/restart',{}),'Restarting…')};
-$('btnFactory').onclick=()=>{if(confirm('Erase ALL settings (WiFi, stations, speaker, announcement) and restart in setup mode?'))run('msgSys',()=>api('/api/factory-reset',{}),'Erased — restarting…')};
+$('btnRestart').onclick=async()=>{if(await ask('Restart the radio?'))run('msgSys',()=>api('/api/restart',{}),'Restarting…')};
+$('btnFactory').onclick=async()=>{if(await ask('Erase ALL settings (WiFi, stations, speaker, announcement) and restart in setup mode?'))run('msgSys',()=>api('/api/factory-reset',{}),'Erased — restarting…')};
 
-(async()=>{try{await loadConfig()}catch(e){alert('Could not load settings: '+e.message)}await poll();if(setupMode())scan(true);setInterval(poll,2000)})();
+(async()=>{try{await loadConfig()}catch(e){await tell('Could not load settings: '+e.message)}await poll();if(setupMode())scan(true);setInterval(poll,2000)})();
 </script></body></html>
 )HTML";
