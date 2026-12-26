@@ -22,6 +22,17 @@ commit `5b18701` ("fallback timeout fix"). Everything below was added on top of 
 - Only MP3 and AAC streams are offered. The browser queries the service
   directly, so it needs internet access; the radio is not involved.
 
+### Web panel look and language
+- The panel follows the Préset design: dark theme with a terracotta accent, mono
+  labels, hairlines; a warm "paper" variant when the phone is in light mode.
+  No external font or file, so it still works in the setup access point.
+- Renamed Préset in the page. The network name (`webradio.local`), the setup
+  access point and the default Bluetooth name are unchanged.
+- French and English, with an FR / EN switch. The language follows the phone and
+  is remembered.
+- Own confirmation dialogs instead of `confirm()` / `alert()`.
+- A Bluetooth log (`GET /api/btlog`) of the last 200 events.
+
 ## Playback fixes
 
 | Problem | Cause | Change |
