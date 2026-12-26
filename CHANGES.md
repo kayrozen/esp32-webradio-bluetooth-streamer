@@ -31,6 +31,7 @@ commit `5b18701` ("fallback timeout fix"). Everything below was added on top of 
 | Dropouts on distant stations (seen with George FM) | the prebuilt TCP receive window (5760 bytes) limited throughput below the bitrate | window raised to 23040 bytes |
 | Constant dropouts on HE-AAC at 128 kbit/s (seen with Rinse FM) | decoding used about 94 % of real time with the decoder's work buffer in PSRAM | the 29 KB AAC work buffer is in internal RAM (about 85 %) |
 | On iPhone, “Save & restart” did nothing and showed no confirmation | most likely: the window iOS opens when joining the setup access point suppresses `confirm()` and `alert()` | the page draws its own confirmation dialog |
+| Pairing from a car stereo failed with no way to see why | no record of Bluetooth events outside the serial port | a Bluetooth log (links, PIN/confirmation, pairing result, disconnect reasons) in the panel, `GET /api/btlog` |
 
 ## Build changes
 - `platformio.ini` uses `custom_sdkconfig` (TCP window, PSRAM and flash at

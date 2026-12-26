@@ -73,6 +73,8 @@ button:disabled{opacity:.45;cursor:default}
 table.kv{border-collapse:collapse;font-size:.9em}
 table.kv td{padding:2px 14px 2px 0;vertical-align:top;overflow-wrap:anywhere}
 .hide{display:none!important}
+#btLog{font-size:.75em;line-height:1.4;max-height:320px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px;-webkit-user-select:text;user-select:text}
+#logLink{align-self:center;color:var(--acc)}
 /* own dialog: confirm()/alert() show nothing in the iOS "join network" window */
 #dlg{position:fixed;top:0;right:0;bottom:0;left:0;z-index:10;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(0,0,0,.55)}
 #dlg>div{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;width:100%;max-width:420px;max-height:100%;overflow:auto}
@@ -182,6 +184,9 @@ table.kv td{padding:2px 14px 2px 0;vertical-align:top;overflow-wrap:anywhere}
  <div class="actions"><input id="blkNew" maxlength="64" placeholder="Address or speaker name" style="flex:1 1 200px;width:auto"><button id="btnBlkAdd">Block</button></div>
  <label>Speakers in pairing mode seen recently</label>
  <div class="blk" id="seenList"></div>
+ <label>Bluetooth log (since the radio started)</label>
+ <div class="actions"><button id="btnLog">Show log</button><a id="logLink" class="small" href="/api/btlog" target="_blank">Open as text</a></div>
+ <pre id="btLog" class="hide"></pre>
 </section>
 
 <section id="secWifi">
@@ -455,6 +460,15 @@ function blockEntry(e){
 $('btnBlkAdd').onclick=()=>{blockEntry($('blkNew').value);$('blkNew').value=''};
 $('blkNew').onkeydown=e=>{if(e.key==='Enter')$('btnBlkAdd').click()};
 $('btnBlockCur').onclick=async()=>{const b=st.bt;if(b.address&&await ask('Block '+(b.speaker||b.address)+'? It is forgotten and will never be connected again (until unblocked).'))blockEntry(b.address)};
+
+async function loadLog(){
+ const p=$('btLog');if(p.classList.contains('hide'))return;
+ try{const r=await fetch('/api/btlog');if(!r.ok)return;const t=await r.text()||'Nothing logged yet.';
+  if(t!==p.textContent&&String(getSelection())===''){const end=p.scrollTop+p.clientHeight>=p.scrollHeight-20;p.textContent=t;if(end)p.scrollTop=p.scrollHeight}
+ }catch(e){}
+}
+$('btnLog').onclick=()=>{const hidden=$('btLog').classList.toggle('hide');$('btnLog').textContent=hidden?'Show log':'Hide log';loadLog()};
+setInterval(loadLog,3000);
 
 /* ---------- wifi ---------- */
 function wifiPassHint(){const same=cfg&&$('wifiSsid').value===cfg.wifi.ssid&&cfg.wifi.hasPass;$('wifiPassHint').textContent=same?'Leave the password empty to keep the saved one.':'Leave empty for an open network.';}

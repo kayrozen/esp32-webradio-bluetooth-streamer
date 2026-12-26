@@ -47,6 +47,7 @@
 #include "esp_gap_bt_api.h"
 
 #include "app.h"
+#include "btlog.h"
 #include "hls.h"
 #include "indicator.h"
 #include "settings.h"
@@ -178,9 +179,9 @@ public:
         // pairing mode answer it) goes through acceptDiscovered().
         set_ssid_callback(acceptDiscovered);
         if (has_last_connection() || get_last_connection()) {
-            Serial.printf("[BT] Remembered speaker: %s\n", to_str(last_connection));
+            btLog("Remembered speaker: %s\n", to_str(last_connection));
         } else {
-            Serial.println("[BT] No speaker remembered yet — put one in pairing mode nearby.");
+            btLog("No speaker remembered yet — put one in pairing mode nearby.");
         }
         startLinkWait();
         start();
@@ -361,10 +362,51 @@ protected:
         BluetoothA2DPCommon::set_scan_mode_connectable(true);
     }
 
+    // Low-level events for the log: they show how far a pairing gets, also
+    // one started from the other device (a car's "add device").
+    void logGapEvent(esp_bt_gap_cb_event_t event, esp_bt_gap_cb_param_t* p) {
+        switch (event) {
+            case ESP_BT_GAP_ACL_CONN_CMPL_STAT_EVT:
+                btLog("Link with %s: %s (status 0x%x)", to_str(p->acl_conn_cmpl_stat.bda),
+                      p->acl_conn_cmpl_stat.stat == ESP_BT_STATUS_SUCCESS ? "open" : "failed",
+                      (unsigned)p->acl_conn_cmpl_stat.stat);
+                break;
+            case ESP_BT_GAP_ACL_DISCONN_CMPL_STAT_EVT:
+                btLog("Link with %s closed (reason 0x%x)", to_str(p->acl_disconn_cmpl_stat.bda),
+                      (unsigned)p->acl_disconn_cmpl_stat.reason);
+                break;
+            case ESP_BT_GAP_PIN_REQ_EVT:
+                btLog("%s asks for a PIN (16 digits: %s) - answering %.*s", to_str(p->pin_req.bda),
+                      p->pin_req.min_16_digit ? "yes" : "no", (int)pin_code_len, (const char*)pin_code);
+                break;
+            case ESP_BT_GAP_CFM_REQ_EVT:
+                btLog("%s asks to confirm number %06lu - accepting", to_str(p->cfm_req.bda),
+                      (unsigned long)p->cfm_req.num_val);
+                break;
+            case ESP_BT_GAP_KEY_NOTIF_EVT:
+                btLog("Passkey to type on the other device: %06lu", (unsigned long)p->key_notif.passkey);
+                break;
+            case ESP_BT_GAP_KEY_REQ_EVT:
+                btLog("%s asks us to type a passkey (not supported)", to_str(p->key_req.bda));
+                break;
+            case ESP_BT_GAP_AUTH_CMPL_EVT:
+                btLog("Pairing with %s \"%s\": %s (status 0x%x)", to_str(p->auth_cmpl.bda),
+                      (const char*)p->auth_cmpl.device_name,
+                      p->auth_cmpl.stat == ESP_BT_STATUS_SUCCESS ? "OK" : "FAILED",
+                      (unsigned)p->auth_cmpl.stat);
+                break;
+            default:
+                break;
+        }
+    }
+
     void bt_app_av_sm_hdlr(uint16_t event, void* param) override {
         if (event == ESP_A2D_CONNECTION_STATE_EVT) {
             process_user_state_callbacks(event, param);
             auto* a2d = static_cast<esp_a2d_cb_param_t*>(param);
+            static const char* const A2DP_STATE[] = {"disconnected", "connecting", "connected", "disconnecting"};
+            btLog("Audio %s: %s%s", to_str(a2d->conn_stat.remote_bda), A2DP_STATE[a2d->conn_stat.state & 3],
+                  a2d->conn_stat.disc_rsn == ESP_A2D_DISC_RSN_ABNORMAL ? " (abnormal)" : "");
             if (a2d->conn_stat.state == ESP_A2D_CONNECTION_STATE_CONNECTED) {
                 onLinkUp(a2d->conn_stat.remote_bda);
             } else if (a2d->conn_stat.state == ESP_A2D_CONNECTION_STATE_DISCONNECTED) {
@@ -379,7 +421,7 @@ protected:
         if (event == BT_HEART_BEAT_EVT && hwVolume && !hwConfirmed) {
             // The speaker has not confirmed our volume yet (lost on a flaky
             // link?): the PCM stays scaled, ask again.
-            Serial.println("[BT] Speaker volume not confirmed yet — sending it again.");
+            btLog("Speaker volume not confirmed yet — sending it again.");
             sendHwVolume();
         }
         BluetoothA2DPSource::bt_app_av_sm_hdlr(event, param);
@@ -392,7 +434,7 @@ protected:
             // category 2 (amplifier). Cheap ones acknowledge the command anyway.
             const bool tg   = rc->rmt_feats.feat_mask & ESP_AVRC_FEAT_RCTG;
             const bool cat2 = rc->rmt_feats.tg_feat_flag & ESP_AVRC_FEAT_FLAG_CAT2;
-            Serial.printf("[BT] Speaker AVRCP: target %s, volume category %s.\n",
+            btLog("Speaker AVRCP: target %s, volume category %s.\n",
                           tg ? "yes" : "no", cat2 ? "yes" : "no");
             if (tg && cat2) {
                 peerAbsVolume = true;
@@ -412,13 +454,13 @@ protected:
             // unscaled PCM. One that answers louder keeps the scaling.
             const uint8_t v = rc->set_volume_rsp.volume;
             if (v > hwSentVolume + HW_VOLUME_TOLERANCE) {
-                Serial.printf("[BT] Speaker answered volume %u (sent %u) — PCM stays scaled.\n",
+                btLog("Speaker answered volume %u (sent %u) — PCM stays scaled.\n",
                               v, unsigned(hwSentVolume));
                 return;
             }
             hwConfirmed = true;
             softVolume.scaled = false;                  // rises slowly to unity
-            Serial.printf("[BT] Speaker confirmed volume %u — it applies the volume now.\n", v);
+            btLog("Speaker confirmed volume %u — it applies the volume now.\n", v);
         } else if (hwVolume && !hwConfirmed && volumeNtf) {
             // The speaker announcing its own (stored, maybe maximum) level
             // before it took ours: not adopted. Stay subscribed.
@@ -430,6 +472,7 @@ protected:
 
     void app_gap_callback(esp_bt_gap_cb_event_t event,
                           esp_bt_gap_cb_param_t* param) override {
+        logGapEvent(event, param);
         if (event == ESP_BT_GAP_DISC_STATE_CHANGED_EVT &&
             param->disc_st_chg.state == ESP_BT_GAP_DISCOVERY_STARTED) {
             inqSeenCount = 0;
@@ -530,7 +573,7 @@ private:
         if (!linkFallback && int32_t(millis() - linkWaitUntilMs) >= 0) {
             linkFallback = true;
             fallbackIndex  = 0;
-            Serial.println("[BT] Speaker in use unreachable for 1 min — any saved speaker may connect again.");
+            btLog("Speaker in use unreachable for 1 min — any saved speaker may connect again.");
         }
         return linkFallback;
     }
@@ -601,7 +644,7 @@ private:
 
     bool firstInquiryResult(const uint8_t* bda) {
         if (++inqResults == INQ_RESULTS_MAX && discovery_active) {
-            Serial.println("[BT] Inquiry flooded with results — ending this scan early.");
+            btLog("Inquiry flooded with results — ending this scan early.");
             esp_bt_gap_cancel_discovery();   // onInquiryDone() -> searchStep()
         }
         for (size_t i = 0; i < inqSeenCount; ++i) {
@@ -639,7 +682,7 @@ private:
             esp_avrc_ct_send_set_absolute_volume_cmd(0, 0x7F);   // speaker fully open
         }
         if (changed) {
-            Serial.printf("[BT] Volume control: %s (mode %s).\n",
+            btLog("Volume control: %s (mode %s).\n",
                           soft ? "software (PCM scaled)" : "speaker (AVRCP)", btVolumeModeName(mode));
         }
     }
@@ -689,11 +732,11 @@ private:
         if (self->pairWindowOpen) {
             // Pairing window: only list it — the user picks one in the panel.
             self->rememberScan(name, bda, rssi);
-            Serial.printf("[BT] Scan found \"%s\" (%s, RSSI %d)\n", name, self->to_str(bda), rssi);
+            btLog("Scan found \"%s\" (%s, RSSI %d)\n", name, self->to_str(bda), rssi);
             return false;
         }
         if (btIsBlocked(name, bda)) {
-            Serial.printf("[BT] Ignoring \"%s\" (%s) — on the blocklist\n", name, self->to_str(bda));
+            btLog("Ignoring \"%s\" (%s) — on the blocklist\n", name, self->to_str(bda));
             return false;
         }
         const bool known = self->has_last_connection() &&
@@ -703,11 +746,11 @@ private:
         }
         const bool rssiKnown = rssi > -129;
         if (!known && rssiKnown && rssi < settings.btMinRssi) {
-            Serial.printf("[BT] Ignoring \"%s\" in pairing mode — too far (RSSI %d < %d)\n",
+            btLog("Ignoring \"%s\" in pairing mode — too far (RSSI %d < %d)\n",
                           name, rssi, settings.btMinRssi);
             return false;
         }
-        Serial.printf("[BT] Found %s speaker \"%s\" in pairing mode (RSSI %d)\n",
+        btLog("Found %s speaker \"%s\" in pairing mode (RSSI %d)\n",
                       known ? "remembered" : "new", name, rssi);
         memcpy(self->candidateBda, bda, ESP_BD_ADDR_LEN);
         strlcpy(self->candidateName, name, sizeof(self->candidateName));
@@ -727,7 +770,7 @@ private:
         if (otherSaved) {
             esp_bd_addr_t addr;
             memcpy(addr, bda, ESP_BD_ADDR_LEN);
-            Serial.printf("[BT] %s is saved but not selected — disconnecting.\n", to_str(addr));
+            btLog("%s is saved but not selected — disconnecting.\n", to_str(addr));
             esp_a2d_disconnect(addr);
             candidateName[0] = 0;
             s_a2d_state = APP_AV_STATE_UNCONNECTED;
@@ -737,7 +780,7 @@ private:
             // E.g. a blocked speaker reconnecting to us by itself.
             esp_bd_addr_t addr;
             memcpy(addr, bda, ESP_BD_ADDR_LEN);
-            Serial.printf("[BT] %s is on the blocklist — disconnecting.\n", to_str(addr));
+            btLog("%s is on the blocklist — disconnecting.\n", to_str(addr));
             esp_a2d_disconnect(addr);
             esp_bt_gap_remove_bond_device(addr);
             if (has_last_connection() && memcmp(addr, last_connection, ESP_BD_ADDR_LEN) == 0) {
@@ -768,7 +811,7 @@ private:
         }
         newNameReady = true;
         candidateName[0] = 0;
-        Serial.printf("[BT] Connected to %s\n", to_str(peer_bd_addr));
+        btLog("Connected to %s\n", to_str(peer_bd_addr));
         hwVolume = false;
         hwConfirmed = false;
         softVolume.scaled = true;
@@ -788,11 +831,11 @@ private:
         s_a2d_state = APP_AV_STATE_UNCONNECTED;
         s_media_state = 0;
         if (wasConnected) {
-            Serial.println("[BT] Speaker disconnected.");
+            btLog("Speaker disconnected.");
             startLinkWait();
             lastStepWasInquiry = true;   // page the known speaker first
         } else if (pairAttempt && !pairPending) {
-            Serial.println("[BT] Pairing with the picked speaker failed — scanning on.");
+            btLog("Pairing with the picked speaker failed — scanning on.");
             pairAttempt = false;
         }
         searchStep();
@@ -802,7 +845,7 @@ private:
         if (s_a2d_state == APP_AV_STATE_DISCOVERED) {
             // The inquiry only sees a speaker when it is discoverable, i.e.
             // in pairing mode. Drop any stale bond so pairing starts fresh.
-            Serial.printf("[BT] Pairing with %s ...\n", to_str(peer_bd_addr));
+            btLog("Pairing with %s ...\n", to_str(peer_bd_addr));
             esp_bt_gap_remove_bond_device(peer_bd_addr);
             connectTo(peer_bd_addr);
         } else if (s_a2d_state == APP_AV_STATE_DISCOVERING) {
@@ -814,7 +857,7 @@ private:
     void doRemove(uint8_t* p) {
         esp_bd_addr_t bda;
         memcpy(bda, p, ESP_BD_ADDR_LEN);
-        Serial.printf("[BT] Forgetting speaker %s\n", to_str(bda));
+        btLog("Forgetting speaker %s\n", to_str(bda));
         if ((s_a2d_state == APP_AV_STATE_CONNECTED && sameBda(peer_bd_addr, bda)) ||
             (s_a2d_state == APP_AV_STATE_CONNECTING && sameBda(attemptBda, bda))) {
             esp_a2d_disconnect(bda);
@@ -842,7 +885,7 @@ private:
         if (linked) return;              // already playing on it
         startLinkWait();                 // others are turned away for a while
         if (s_a2d_state == APP_AV_STATE_CONNECTING && sameBda(attemptBda, bda)) return;
-        Serial.printf("[BT] Switching to speaker %s\n", to_str(bda));
+        btLog("Switching to speaker %s\n", to_str(bda));
         dropLink();
         lastStepWasInquiry = true;       // next search step: page it
         kickSearch();
@@ -869,7 +912,7 @@ private:
         memcpy(pairAttemptBda, p, ESP_BD_ADDR_LEN);
         pairPending = true;
         pairAttempt = true;
-        Serial.printf("[BT] Pairing with picked speaker %s\n", to_str(pairAttemptBda));
+        btLog("Pairing with picked speaker %s\n", to_str(pairAttemptBda));
         if (discovery_active) {
             esp_bt_gap_cancel_discovery();   // onInquiryDone() -> searchStep()
         } else if (s_a2d_state == APP_AV_STATE_CONNECTING) {
@@ -882,7 +925,7 @@ private:
     void doCancelPairing() {
         pairPending = false;
         pairAttempt = false;
-        Serial.println("[BT] Pairing cancelled.");
+        btLog("Pairing cancelled.");
         if (discovery_active) {
             esp_bt_gap_cancel_discovery();   // onInquiryDone() -> searchStep()
         } else if (s_a2d_state == APP_AV_STATE_CONNECTING) {
@@ -898,7 +941,7 @@ private:
             if (++connectingBeats < BT_CONNECTING_MAX_BEATS) {
                 return;
             }
-            Serial.println("[BT] Connect attempt hung — resuming search.");
+            btLog("Connect attempt hung — resuming search.");
             s_a2d_state = APP_AV_STATE_UNCONNECTED;
             if (!pairPending) pairAttempt = false;
         }
@@ -917,7 +960,7 @@ private:
         if (pairWindowOpen && pairingSecondsLeft() == 0) {
             pairWindowOpen = false;
             if (prePairValid && !has_last_connection()) {
-                Serial.println("[BT] No new speaker paired — back to the previous one.");
+                btLog("No new speaker paired — back to the previous one.");
                 set_last_connection(prePairBda);
                 lastStepWasInquiry = true;
                 startLinkWait();
@@ -943,7 +986,7 @@ private:
         if (lastStepWasInquiry && linkWaitTimedOut() && nextFallbackSpeaker(fallbackBda)) {
             // Speaker in use out of reach: try every saved one in turn.
             lastStepWasInquiry = false;
-            Serial.printf("[BT] Paging saved speaker %s ...\n", to_str(fallbackBda));
+            btLog("Paging saved speaker %s ...\n", to_str(fallbackBda));
             connectTo(fallbackBda);
         } else if (lastStepWasInquiry && has_last_connection()) {
             lastStepWasInquiry = false;
@@ -1546,7 +1589,7 @@ static void rememberSpeaker(const uint8_t* bda, const String& name) {
     const bool isNew = !btIsSaved(bda);
     uint8_t dropped[ESP_BD_ADDR_LEN];
     if (settingsBtSavedTouch(bda, name, dropped)) {
-        Serial.printf("[BT] Saved list full — dropping %s\n", btAddressString(dropped).c_str());
+        btLog("Saved list full — dropping %s\n", btAddressString(dropped).c_str());
         speaker.remove(dropped);
     }
     uint8_t active[ESP_BD_ADDR_LEN];
@@ -1556,14 +1599,14 @@ static void rememberSpeaker(const uint8_t* bda, const String& name) {
         settingsSaveSpeakerName();
     }
     if (isNew) {
-        Serial.printf("[BT] Saved speaker \"%s\" (%s)\n", name.c_str(), btAddressString(bda).c_str());
+        btLog("Saved speaker \"%s\" (%s)\n", name.c_str(), btAddressString(bda).c_str());
     }
 }
 
 // Starts the A2DP source exactly once. Connecting / reconnecting / pairing is
 // handled continuously in the background by SpeakerLink — never blocks.
 static void startBluetooth() {
-    Serial.println("[BT] Starting.");
+    btLog("Starting.");
 
     if (!audioBuffer.begin()) {
         Serial.println("[FATAL] Audio buffer allocation failed — restarting.");
@@ -1591,7 +1634,7 @@ static void startBluetooth() {
 // Called once whenever the speaker link comes up / goes down.
 static void onSpeakerLinkChanged(bool up) {
     if (up) {
-        Serial.println("[BT] Speaker ready — starting stream.");
+        btLog("Speaker ready — starting stream.");
         mediaMuted = false;
         pendingUnmute = false;
         speaker.set_volume(settings.volume);
@@ -1599,7 +1642,7 @@ static void onSpeakerLinkChanged(bool up) {
         streamFailed = false;
         requestStreamReopen(settings.indicator.onConnect);
     } else {
-        Serial.println("[BT] Speaker gone — closing stream until it is back.");
+        btLog("Speaker gone — closing stream until it is back.");
         reopenRequested = false;
         announceNext = false;
         pendingUnmute = false;
@@ -1838,6 +1881,7 @@ static void startStream() {
 
 static void startSetupMode(bool requireAuth, bool idleTimeout) {
     setupMode = true;
+    btLog("Off: setup mode (no WiFi), Bluetooth only starts once WiFi is joined");
     portalIdleTimeout = idleTimeout;
     Serial.printf("[SETUP] Join the WiFi \"%s\" to configure.\n", PORTAL_AP_SSID);
     WiFi.disconnect(true);
@@ -2051,7 +2095,7 @@ bool appBtVolumeMode(const String& address, const String& mode, String& err) {
 bool appBtPair(String& err) {
     if (!speaker.isStarted()) { err = "Bluetooth is off in setup mode"; return false; }
     speaker.startPairing(BT_PAIR_WINDOW_MS);
-    Serial.println("[BT] Scanning for speakers in pairing mode — pick one in the panel.");
+    btLog("Scanning for speakers in pairing mode — pick one in the panel.");
     return true;
 }
 
@@ -2075,13 +2119,13 @@ bool appBtPairCancel(String& err) {
 void appBtBlockedChanged() {
     String err;
     if (speaker.rememberedIsBlocked()) {
-        Serial.println("[BT] Remembered speaker is now blocked.");
+        btLog("Remembered speaker is now blocked.");
         appBtForget(err);
     }
     if (!speaker.isStarted()) return;
     for (const SavedSpeaker& x : btSavedList()) {
         if (btIsBlocked(x.name.c_str(), x.bda)) {
-            Serial.printf("[BT] Saved speaker \"%s\" is now blocked.\n", x.name.c_str());
+            btLog("Saved speaker \"%s\" is now blocked.\n", x.name.c_str());
             deleteSpeaker(x.bda);
         }
     }
@@ -2140,6 +2184,7 @@ void setup() {
     AudioLogger::instance().begin(Serial, AudioLogger::Warning);
     createAudioPipeline();
 
+    btLogBegin();
     settingsBegin();
     currentEndpoint = settings.resumeLast ? settings.lastStation : settings.startStation;
 

@@ -4,6 +4,7 @@
 #include <functional>
 
 #include "app.h"
+#include "btlog.h"
 #include "settings.h"
 #include "web_page.h"
 
@@ -232,6 +233,10 @@ void webUiBegin(WebServer& server, bool requireAuth) {
         JsonDocument doc;
         appStatus(doc.to<JsonObject>());
         sendJson(200, doc);
+    });
+    route("/api/btlog", HTTP_GET, [] {
+        srv->sendHeader("Cache-Control", "no-store");
+        srv->send(200, "text/plain; charset=utf-8", btLogText());
     });
     route("/api/config", HTTP_GET, [] {
         JsonDocument doc;
